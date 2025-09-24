@@ -1,0 +1,72 @@
+version: "3.9"
+services:
+  data_process:
+    build:
+      context: ./microservices
+      dockerfile: data_process/Dockerfile
+    container_name: data_process
+    ports:
+      - "8001:8001"
+    restart: unless-stopped
+
+  train:
+    build:
+      context: ./microservices
+      dockerfile: train/Dockerfile
+    container_name: train
+    environment:
+      - DATA_PROCESS_URL=http://data_process:8001/data
+    volumes:
+      - artifacts:/app/microservices/artifacts
+    depends_on:
+      - data_process
+    ports:
+      - "8002:8002"
+    restart: unless-stopped
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - capabilities: ["gpu"]
+    gpus: all
+
+  inference:
+    build:
+      context: ./microservices
+      dockerfile: inference/Dockerfile
+    container_name: inference
+    environment:
+      - DATA_PROCESS_URL=http://data_process:8001/data
+    volumes:
+      - artifacts:/app/microservices/artifacts
+    depends_on:
+      - data_process
+    ports:
+      - "8003:8003"
+    restart: unless-stopped
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - capabilities: ["gpu"]
+    gpus: all
+
+  ui:
+    build:
+      context: ./microservices
+      dockerfile: UI/Dockerfile
+    container_name: ui
+    environment:
+      - TRAIN_URL=http://train:8002
+      - INFER_URL=http://inference:8003
+    depends_on:
+      - train
+      - inference
+    ports:
+      - "8004:8004"
+    restart: unless-stopped
+
+volumes:
+  artifacts:
+
+

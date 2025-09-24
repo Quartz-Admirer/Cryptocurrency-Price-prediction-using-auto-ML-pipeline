@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Auto-Training LSTM</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+  <div class="container">
+    <h1>Auto-Training LSTM</h1>
+    <section class="card">
+      <h2>Train</h2>
+      <div class="grid">
+        <label>Pair <input id="pair" value="BTC/USDT" /></label>
+        <label>Timeframe <input id="timeframe" value="1h" /></label>
+        <label>Limit <input id="limit" type="number" value="1000" /></label>
+        <label>Seq Len <input id="seq_len" type="number" value="32" /></label>
+        <label>Epochs <input id="epochs" type="number" value="10" /></label>
+        <label>Hidden Size <input id="hidden_size" type="number" value="64" /></label>
+        <label>Layers <input id="num_layers" type="number" value="1" /></label>
+        <label>Dropout <input id="dropout" type="number" step="0.1" value="0.0" /></label>
+        <label>Batch Size <input id="batch_size" type="number" value="64" /></label>
+      </div>
+      <button id="start">Start Training</button>
+      <div id="status"></div>
+      <div class="progress"><div id="bar"></div></div>
+      <div id="device"></div>
+      <div class="charts">
+        <canvas id="lossChart" height="120"></canvas>
+        <canvas id="accChart" height="120"></canvas>
+      </div>
+      <div id="metrics"></div>
+    </section>
+
+    <section class="card">
+      <h2>Predict</h2>
+      <div class="grid">
+        <label>Pair <input id="p_pair" value="BTC/USDT" /></label>
+        <label>Timeframe <input id="p_timeframe" value="1h" /></label>
+        <label>Limit <input id="p_limit" type="number" value="32" /></label>
+      </div>
+      <button id="predict">Predict</button>
+      <div id="pred"></div>
+    </section>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const startBtn = $('start');
+    const statusDiv = $('status');
+    const metricsDiv = $('metrics');
+    const deviceDiv = $('device');
+    const bar = $('bar');
+
+    // Charts
+    const lossCtx = document.getElementById('lossChart').getContext('2d');
+    const accCtx = document.getElementById('accChart').getContext('2d');
+    const lossChart = new Chart(lossCtx, {
+      type: 'line',
+      data: { labels: [], datasets: [
+        { label: 'Train Loss', data: [], borderColor: '#5b8cff', tension: 0.2 },
+        { label: 'Val Loss', data: [], borderColor: '#ff7b7b', tension: 0.2 }
+      ]},
+      options: { plugins: { legend: { labels: { color: '#9fb0c0' } } }, scales: { x: { ticks: { color: '#9fb0c0' } }, y: { ticks: { color: '#9fb0c0' } } } }
+    });
+    const accChart = new Chart(accCtx, {
+      type: 'line',
+      data: { labels: [], datasets: [
+        { label: 'Train Acc', data: [], borderColor: '#3ddc97', tension: 0.2 },
+        { label: 'Val Acc', data: [], borderColor: '#ffd166', tension: 0.2 }
+      ]},
+      options: { plugins: { legend: { labels: { color: '#9fb0c0' } } }, scales: { x: { ticks: { color: '#9fb0c0' } }, y: { ticks: { color: '#9fb0c0' } } } }
+    });
+
+    startBtn.onclick = async () => {
+      const payload = {
+        pair: $('pair').value,
+        timeframe: $('timeframe').value,
+        limit: Number($('limit').value),
+        seq_len: Number($('seq_len').value),
+        epochs: Number($('epochs').value),
+        hidden_size: Number($('hidden_size').value),
+        num_layers: Number($('num_layers').value),
+        dropout: Number($('dropout').value),
+        batch_size: Number($('batch_size').value),
+      };
+      await fetch('/api/train', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      statusDiv.textContent = 'Training started...';
+      deviceDiv.textContent = '';
+      bar.style.width = '0%';
+      lossChart.data.labels = [];
+      lossChart.data.datasets[0].data = [];
+      lossChart.data.datasets[1].data = [];
+      accChart.data.labels = [];
+      accChart.data.datasets[0].data = [];
+      accChart.data.datasets[1].data = [];
+      lossChart.update();
+      accChart.update();
+    };
+
+    async function poll() {
+      try {
+        const s = await fetch('/api/status').then(r => r.json());
+        statusDiv.textContent = `${s.status} ${s.current_epoch}/${s.total_epochs}` + (s.message ? ` - ${s.message}` : '');
+        if (s.device) deviceDiv.textContent = `Device: ${s.device}`;
+        if (typeof s.progress === 'number') bar.style.width = `${Math.round(s.progress * 100)}%`;
+        if (s.status === 'training' || s.status === 'completed') {
+          const m = await fetch('/api/metrics').then(r => r.json());
+          const n = m.train_loss.length;
+          lossChart.data.labels = Array.from({length: n}, (_, i) => i + 1);
+          lossChart.data.datasets[0].data = m.train_loss;
+          lossChart.data.datasets[1].data = m.val_loss;
+          accChart.data.labels = Array.from({length: n}, (_, i) => i + 1);
+          accChart.data.datasets[0].data = m.train_acc;
+          accChart.data.datasets[1].data = m.val_acc;
+          lossChart.update();
+          accChart.update();
+          metricsDiv.textContent = `TL: ${m.train_loss.at(-1) ?? ''}, VL: ${m.val_loss.at(-1) ?? ''}, TA: ${m.train_acc.at(-1) ?? ''}, VA: ${m.val_acc.at(-1) ?? ''}`;
+        }
+      } catch (e) {
+        // ignore transient errors
+      }
+    }
+
+    setInterval(poll, 2000);
+
+    const predictBtn = $('predict');
+    const predDiv = $('pred');
+    predictBtn.onclick = async () => {
+      const payload = {
+        pair: $('p_pair').value,
+        timeframe: $('p_timeframe').value,
+        limit: Number($('p_limit').value),
+      };
+      const r = await fetch('/api/predict', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      const data = await r.json();
+      predDiv.textContent = `Prediction: ${data.prediction} (down: ${data.prob_down.toFixed(3)}, up: ${data.prob_up.toFixed(3)})`;
+    }
+  </script>
+</body>
+</html>
+
+
